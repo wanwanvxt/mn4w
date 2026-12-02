@@ -2,48 +2,36 @@
     description = "My NixOS configuration";
 
     inputs = {
-        nixpkgs.url = "github:nixos/nixpkgs/nixos-26.05";
+        nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
         home-manager = {
-            url = "github:nix-community/home-manager/release-26.05";
+            url = "github:nix-community/home-manager";
             inputs.nixpkgs.follows = "nixpkgs";
         };
-        nix-std.url = "github:chessai/nix-std";
     };
 
-    outputs = { self, nixpkgs, home-manager, nix-std, ... } @ inputs:
+    outputs = { self, nixpkgs, home-manager, ... } @ inputs:
         let
-            getChildDirs = path:
-                let content = builtins.readDir path;
-                in builtins.attrNames (nixpkgs.lib.filterAttrs (name: type: type == "directory") content);
-            hostNames = getChildDirs ./hosts;
-            hosts = builtins.listToAttrs (map (name: {
-                inherit name;
-                value = import ./hosts/${name};
-            }) hostNames);
-
-            nixosConfigurations = builtins.mapAttrs (hostName: hostConfig:
-                nixpkgs.lib.nixosSystem {
-                    specialArgs = { inherit nix-std; };
-                    modules = [
-                        home-manager.nixosModules.home-manager
-                        {
-                            home-manager.extraSpecialArgs = { inherit nix-std; };
-                            system.stateVersion = "26.05";
-                            nixpkgs.overlays = [ self.overlays.default ];
-                            networking.hostName = hostName;
-                        }
-                        hostConfig
-                    ];
-                }
-            ) hosts;
-
-            overlays.default = import ./overlays;
-
             forAllSystems = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ];
+
+            nixosConfigurations = import ./configs {
+                inherit inputs;
+                outputs = self;
+            };
+            overlays.default = import ./overlays;
             packages = forAllSystems (system:
                 let pkgs = import nixpkgs { inherit system; };
                 in import ./packages { inherit pkgs; }
             );
+            devShells = forAllSystems (system:
+                let pkgs = import nixpkgs { inherit system; };
+                in {
+                    default = pkgs.mkShell {
+                        packages = with pkgs; [
+                            just nixd deadnix
+                        ];
+                    };
+                }
+            );
         in
-        { inherit nixosConfigurations overlays packages; };
+            { inherit nixosConfigurations overlays packages devShells; };
 }
